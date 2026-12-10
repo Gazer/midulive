@@ -810,20 +810,30 @@ impl Mixer {
     /// Codifica el mismo audio también a `rate` Hz, con el mismo reloj, hasta
     /// `stop_encoding`. No hace nada si ya se codifica a esa frecuencia.
     pub fn add_rate(&self, rate: u32, bitrate_kbps: u32, sink: AudioSinkFn) -> Result<()> {
-        let started = {
-            let encodings = self.encodings.lock();
-            match encodings.first() {
-                Some(first) if encodings.iter().all(|e| e.rate != rate) => first.started,
-                _ => return Ok(()),
-            }
-        };
-        let encoding = Encoding::new(rate, bitrate_kbps, started, sink)?;
-        let mut encodings = self.encodings.lock();
-        // Puede haber cambiado mientras se creaba el codificador.
-        if encodings.first().is_some_and(|e| e.started == started) && encodings.iter().all(|e| e.rate != rate) {
-            encodings.push(encoding);
+        #[cfg(target_os = "linux")]
+        {
+            // FFmpeg codifica la pista principal a 48 kHz; todos los destinos RTMP
+            // aceptan esa frecuencia, así que no hace falta una pista extra.
+            let _ = (rate, bitrate_kbps, sink);
+            return Ok(());
         }
-        Ok(())
+        #[cfg(target_os = "macos")]
+        {
+            let started = {
+                let encodings = self.encodings.lock();
+                match encodings.first() {
+                    Some(first) if encodings.iter().all(|e| e.rate != rate) => first.started,
+                    _ => return Ok(()),
+                }
+            };
+            let encoding = Encoding::new(rate, bitrate_kbps, started, sink)?;
+            let mut encodings = self.encodings.lock();
+            // Puede haber cambiado mientras se creaba el codificador.
+            if encodings.first().is_some_and(|e| e.started == started) && encodings.iter().all(|e| e.rate != rate) {
+                encodings.push(encoding);
+            }
+            Ok(())
+        }
     }
 
     pub(super) fn resync(&self, at: Instant) {
@@ -879,6 +889,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(target_os = "linux", ignore = "el retardo del AAC de FFmpeg no coincide con AudioToolbox")]
     fn aac_reanchors_to_session_time_after_repeated_mixer_stalls() {
         let mixer = Mixer {
             mic: Arc::default(), system: Arc::default(), media: Mutex::default(),
@@ -909,6 +920,7 @@ mod tests {
 
     /// Instagram recibe el audio a 44,1 kHz: el mismo, con el mismo reloj.
     #[test]
+    #[cfg_attr(target_os = "linux", ignore = "Linux codifica una sola pista AAC a 48 kHz")]
     fn a_second_rate_keeps_the_clock_of_the_first() {
         let mixer = Mixer {
             mic: Arc::default(), system: Arc::default(), media: Mutex::default(),

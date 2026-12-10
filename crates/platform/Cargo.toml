@@ -3,17 +3,20 @@ name = "midulive-platform"
 version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-only"
-description = "Capa segura sobre los frameworks de macOS que usa Midulive (todo el FFI `unsafe` vive aquí)."
+description = "Capa segura sobre las APIs del sistema que usa Midulive (todo el FFI `unsafe` vive aquí)."
 publish = false
 
 [lib]
 name = "platform"
 
 [dependencies]
-block2 = "0.6.2"
-dispatch2 = "0.3.1"
+anyhow = "1.0.104"
 libc = "0.2.191"
 log = "0.4.35"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6.2"
+dispatch2 = "0.3.1"
 objc2 = "0.6"
 objc2-app-kit = "0.3"
 objc2-audio-toolbox = "0.3"
@@ -32,3 +35,15 @@ objc2-screen-capture-kit = "0.3"
 objc2-video-toolbox = "0.3"
 objc2-vision = { version = "0.3", features = ["objc2-core-video", "objc2-core-foundation"] }
 objc2-web-kit = { version = "0.3", features = ["block2", "objc2-app-kit", "objc2-core-foundation"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Decodificación, codificación H.264 y AAC, y escalado/resample: libav* del sistema.
+ffmpeg-next = "9.1"
+# Captura de pantalla/ventana: X11 y Wayland (XDG Desktop Portal + PipeWire).
+xcap = "0.10"
+# Cámara: V4L2 en Linux.
+nokhwa = { version = "0.10", default-features = false, features = ["input-v4l", "decoding"] }
+# Micrófono: ALSA / PipeWire (a través del plugin ALSA de PipeWire).
+cpal = "0.18"
+parking_lot = "0.13.0"
+# Rasterizado de texto, formas e imágenes en el compositor de CPU.

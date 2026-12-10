@@ -325,11 +325,17 @@ impl MainView {
         if !self.probing.swap(true, std::sync::atomic::Ordering::AcqRel) {
             let (engine, slot, probing) = (self.engine.clone(), self.device_probe.clone(), self.probing.clone());
             cx.background_spawn(async move {
+                #[cfg(target_os = "macos")]
                 objc2::rc::autoreleasepool(|_| {
                     // Sigue al micro elegido cuando se enchufa y vuelve al predeterminado si se desenchufa.
                     engine.check_audio_devices();
                     *slot.lock() = Some((devices::list_microphones(), devices::default_microphone()));
                 });
+                #[cfg(not(target_os = "macos"))]
+                {
+                    engine.check_audio_devices();
+                    *slot.lock() = Some((devices::list_microphones(), devices::default_microphone()));
+                }
                 probing.store(false, std::sync::atomic::Ordering::Release);
             })
             .detach();
@@ -641,11 +647,18 @@ impl MainView {
     /// antes, sin UUID, lo toman de la pantalla que tienen si está conectada.
     /// No es una edición: no deja paso de deshacer.
     fn sync_displays(&mut self, cx: &mut Context<Self>) {
-        let ids = ::platform::cg::active_displays();
+        #[cfg(target_os = "macos")]
+        let displays: Vec<(u32, String)> = {
+            let ids = ::platform::cg::active_displays();
+            ids.iter().map(|&id| (id, ::platform::cg::display_uuid(id))).collect()
+        };
+        #[cfg(not(target_os = "macos"))]
+        let displays: Vec<(u32, String)> =
+            devices::list_shareable().displays.into_iter().map(|d| (d.id, d.uuid)).collect();
+        let ids: Vec<u32> = displays.iter().map(|(id, _)| *id).collect();
         if ids == self.displays_seen {
             return;
         }
-        let displays: Vec<(u32, String)> = ids.iter().map(|&id| (id, ::platform::cg::display_uuid(id))).collect();
         self.displays_seen = ids;
         let mut changed = false;
         for source in self.config.scenes.iter_mut().flat_map(|s| &mut s.sources) {
@@ -1431,9 +1444,19 @@ impl MainView {
         if pages.is_empty() {
             return;
         }
-        let mut open = std::process::Command::new("/usr/bin/open");
-        // `-n`: con Helium ya abierto, `open` ignoraría los argumentos; Helium los pasa a su instancia.
-        open.args(["-n", "-a", "Helium", "--args", "--new-window"]).args(pages);
+        #[cfg(target_os = "macos")]
+        let mut open = {
+            let mut open = std::process::Command::new("/usr/bin/open");
+            // `-n`: con Helium ya abierto, `open` ignoraría los argumentos; Helium los pasa a su instancia.
+            open.args(["-n", "-a", "Helium", "--args", "--new-window"]).args(&pages);
+            open
+        };
+        #[cfg(not(target_os = "macos"))]
+        let mut open = {
+            let mut open = std::process::Command::new("xdg-open");
+            open.args(&pages);
+            open
+        };
         let opened = cx.background_spawn(async move { open.output() });
         cx.spawn_in(window, async move |this, cx| {
             let error = match opened.await {
@@ -2147,6 +2170,9 @@ struct PreviewView {
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     #[cfg(test)]
     renders: usize,
+    /// Últimas imágenes del preview en Linux (GPUI no tiene `paint_surface`).
+    #[cfg(not(target_os = "macos"))]
+    preview_images: std::sync::Arc<parking_lot::Mutex<[Option<std::sync::Arc<gpui_kit::RenderImage>>; 2]>>,
     _subs: [Subscription; 2],
 }
 
@@ -2274,6 +2300,8 @@ impl PreviewView {
             bounds: Rc::new(Cell::new(None)),
             #[cfg(test)]
             renders: 0,
+            #[cfg(not(target_os = "macos"))]
+            preview_images: Default::default(),
             _subs,
         }
     }
@@ -2425,6 +2453,8 @@ impl Render for PreviewView {
 
         let engine = self.engine.clone();
         let bounds_cell = self.bounds.clone();
+        #[cfg(not(target_os = "macos"))]
+        let preview_images = self.preview_images.clone();
         let accent = palette::accent();
         div()
             .id("stage")
@@ -2484,7 +2514,17 @@ impl Render for PreviewView {
                             move |_, rects, window, cx| {
                                 for (canvas, rect) in &rects {
                                     if let Some((_, frame)) = frames.iter().find(|(c, _)| c == canvas) {
+                                        #[cfg(target_os = "macos")]
                                         window.paint_surface(*rect, frame.0.clone());
+                                        #[cfg(not(target_os = "macos"))]
+                                        {
+                                            let ix = match canvas {
+                                                Canvas::Main => 0,
+                                                Canvas::Vertical => 1,
+                                            };
+                                            let mut images = preview_images.lock();
+                                            paint_preview_surface(window, *rect, frame, &mut images[ix]);
+                                        }
                                     }
                                 }
                                 if rects.len() > 1 {
@@ -3582,8 +3622,16 @@ impl Dock {
                     .text_color(theme.muted_foreground)
                     .truncate()
                     .child(tr(
-                        "Todo lo que suena en el Mac (excepto Midulive)",
-                        "Everything playing on the Mac (except Midulive)",
+                        if cfg!(target_os = "macos") {
+                            "Todo lo que suena en el Mac (excepto Midulive)"
+                        } else {
+                            "Todo lo que suena en el sistema"
+                        },
+                        if cfg!(target_os = "macos") {
+                            "Everything playing on the Mac (except Midulive)"
+                        } else {
+                            "Everything playing on the system"
+                        },
                     ))
                     .into_any_element(),
                 audio.system_enabled,
@@ -4232,9 +4280,67 @@ fn paint_meter_levels(window: &mut Window, slots: &[Option<(Bounds<Pixels>, Boun
     }
 }
 
+/// Pinta el preview en Linux: convierte el `PixelBuffer` a una imagen de GPUI.
+#[cfg(not(target_os = "macos"))]
+fn paint_preview_surface(
+    window: &mut Window,
+    rect: Bounds<Pixels>,
+    frame: &crate::engine::sys::PixelBuffer,
+    slot: &mut Option<std::sync::Arc<gpui_kit::RenderImage>>,
+) {
+    if let Some(old) = slot.take() {
+        let _ = window.drop_image(old);
+    }
+    let (w, h) = (frame.width(), frame.height());
+    if w == 0 || h == 0 {
+        return;
+    }
+    let Some(lock) = frame.lock_read() else { return };
+    let mut rgba = vec![0u8; w * h * 4];
+    if frame.is_planar() {
+        let (Some(y), Some(uv)) = (lock.plane(0), lock.plane(1)) else { return };
+        for row in 0..h {
+            for col in 0..w {
+                let luma = y.row(row, w)[col] as f32;
+                let cx = (col / 2).min(uv.width - 1);
+                let cy = (row / 2).min(uv.height - 1);
+                let uv_row = uv.row(cy, uv.width * 2);
+                let u = uv_row[cx * 2] as f32 - 128.0;
+                let v = uv_row[cx * 2 + 1] as f32 - 128.0;
+                let r = (luma + 1.5748 * v).clamp(0.0, 255.0) as u8;
+                let g = (luma - 0.1873 * u - 0.4681 * v).clamp(0.0, 255.0) as u8;
+                let b = (luma + 1.8556 * u).clamp(0.0, 255.0) as u8;
+                let at = (row * w + col) * 4;
+                rgba[at] = r;
+                rgba[at + 1] = g;
+                rgba[at + 2] = b;
+                rgba[at + 3] = 255;
+            }
+        }
+    } else {
+        let Some(plane) = lock.plane(0) else { return };
+        for row in 0..h {
+            let line = plane.row(row, w * 4);
+            for col in 0..w {
+                let px = &line[col * 4..col * 4 + 4];
+                let at = (row * w + col) * 4;
+                rgba[at] = px[2];
+                rgba[at + 1] = px[1];
+                rgba[at + 2] = px[0];
+                rgba[at + 3] = 255;
+            }
+        }
+    }
+    drop(lock);
+    let Some(buffer) = image::RgbaImage::from_raw(w as u32, h as u32, rgba) else { return };
+    let frame = image::Frame::new(buffer);
+    let image = std::sync::Arc::new(gpui_kit::RenderImage::new(smallvec::smallvec![frame]));
+    let _ = window.paint_image(rect, rect, gpui_kit::Corners::default(), image.clone(), 0, false);
+    *slot = Some(image);
+}
+
 /// Datos de dispositivos para los diálogos de «Añadir fuente».
-pub struct Devices {
-    pub shareable: ShareableContent,
+pub struct Devices {    pub shareable: ShareableContent,
     pub cameras: Vec<DeviceInfo>,
 }
 

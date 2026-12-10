@@ -72,13 +72,20 @@ impl Machine for System {
         if !Path::new(path).is_file() {
             return None;
         }
-        objc2::rc::autoreleasepool(|_| {
-            let (size, turn) = platform::av::Asset::open(path).video_geometry()?;
-            // Vídeos grabados en vertical: la transformación gira 90°.
-            let rotated = turn.b.abs() > 0.5 && turn.c.abs() > 0.5;
-            let (w, h) = if rotated { (size.height, size.width) } else { (size.width, size.height) };
-            (w > 0.0 && h > 0.0).then_some((w as f32, h as f32))
-        })
+        #[cfg(target_os = "macos")]
+        {
+            objc2::rc::autoreleasepool(|_| {
+                let (size, turn) = platform::av::Asset::open(path).video_geometry()?;
+                // Vídeos grabados en vertical: la transformación gira 90°.
+                let rotated = turn.b.abs() > 0.5 && turn.c.abs() > 0.5;
+                let (w, h) = if rotated { (size.height, size.width) } else { (size.width, size.height) };
+                (w > 0.0 && h > 0.0).then_some((w as f32, h as f32))
+            })
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            platform::av::Asset::open(path).video_size().map(|(w, h)| (w as f32, h as f32))
+        }
     }
     fn countdown_size(&self, countdown: &Countdown) -> Option<(f32, f32)> {
         crate::engine::compositor::countdown_size(countdown)
@@ -86,20 +93,31 @@ impl Machine for System {
 }
 
 fn system_displays() -> Vec<ObsDisplay> {
-    use objc2_core_graphics::{CGDisplayCopyDisplayMode, CGDisplayMode};
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_core_graphics::{CGDisplayCopyDisplayMode, CGDisplayMode};
 
-    platform::cg::active_displays()
-        .into_iter()
-        .map(|id| {
-            let uuid = platform::cg::display_uuid(id);
-            let mode = CGDisplayCopyDisplayMode(id);
-            let pixels = (
-                CGDisplayMode::pixel_width(mode.as_deref()) as u32,
-                CGDisplayMode::pixel_height(mode.as_deref()) as u32,
-            );
-            ObsDisplay { id, uuid, pixels }
-        })
-        .collect()
+        platform::cg::active_displays()
+            .into_iter()
+            .map(|id| {
+                let uuid = platform::cg::display_uuid(id);
+                let mode = CGDisplayCopyDisplayMode(id);
+                let pixels = (
+                    CGDisplayMode::pixel_width(mode.as_deref()) as u32,
+                    CGDisplayMode::pixel_height(mode.as_deref()) as u32,
+                );
+                ObsDisplay { id, uuid, pixels }
+            })
+            .collect()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        crate::engine::devices::list_shareable()
+            .displays
+            .into_iter()
+            .map(|d| ObsDisplay { id: d.id, uuid: d.uuid, pixels: (d.width, d.height) })
+            .collect()
+    }
 }
 
 /// Carpeta de configuración de OBS.

@@ -39,6 +39,11 @@ impl log::Log for Logger {
         if !self.enabled(record.metadata()) {
             return;
         }
+        // libwayshot pide `wl_output` v3 en algunos compositores y el cliente
+        // Wayland avisa una vez por salida; es ruido conocido y no afecta a la captura.
+        if record.args().to_string().starts_with("Ignoring a wl_output with version") {
+            return;
+        }
         // `eprintln!` hace un pánico si stderr es una tubería ya cerrada (p. ej.
         // lanzada desde una terminal con `| tee` que se cierra antes).
         let _ = writeln!(std::io::stderr(), "[{}] {}", record.level(), record.args());
@@ -61,7 +66,14 @@ fn log_dir() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("MIDULIVE_LOG_DIR") {
         return Some(PathBuf::from(dir));
     }
-    Some(dirs::home_dir()?.join("Library/Logs/Midulive"))
+    #[cfg(target_os = "macos")]
+    {
+        Some(dirs::home_dir()?.join("Library/Logs/Midulive"))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Some(dirs::state_dir().or_else(dirs::data_local_dir)?.join("midulive"))
+    }
 }
 
 /// Ruta del registro, si se pudo abrir.

@@ -34,6 +34,11 @@ pub struct VideoEncoderConfig {
 
 pub type PacketSink = Box<dyn Fn(MediaPacket) + Send + Sync>;
 
+/// En macOS se respeta el códec elegido (H.264 o HEVC).
+pub fn effective_kind(kind: EncoderKind) -> EncoderKind {
+    kind
+}
+
 /// Para qué hace falta un keyframe.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeyframeNeed {

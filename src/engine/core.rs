@@ -932,10 +932,10 @@ impl Engine {
             self.inner.sync_captures();
         }
         // Las plataformas verticales no aceptan HEVC: el vertical va siempre en H.264.
-        let kind = match canvas {
+        let kind = super::video_encoder::effective_kind(match canvas {
             Canvas::Vertical if out.encoder.is_hevc() => EncoderKind::H264Hardware,
             _ => out.encoder,
-        };
+        });
         let video_kbps = config.stream_bitrate(canvas);
         if video_kbps < config.canvas_bitrate(canvas) {
             log::info!("{width}×{height}: {video_kbps} kbps, el máximo que admiten todos sus destinos");
@@ -1016,7 +1016,7 @@ impl Engine {
             }
         }
         let out = &config.output;
-        let kind = out.record_codec.encoder_kind();
+        let kind = super::video_encoder::effective_kind(out.record_codec.encoder_kind());
         let info = SessionInfo {
             width: video.width,
             height: video.height,
@@ -1734,13 +1734,30 @@ struct LiveActivity {
 
 impl LiveActivity {
     fn start(keep_display: bool) -> Self {
-        use objc2_foundation::{NSActivityOptions, ns_string};
-        let mut options = NSActivityOptions::UserInitiated | NSActivityOptions::LatencyCritical;
-        if keep_display {
-            options |= NSActivityOptions::IdleDisplaySleepDisabled;
-        }
-        let activity = platform::process::Activity::begin(options, ns_string!("Grabación o transmisión en curso"));
+        #[cfg(target_os = "macos")]
+        let activity = {
+            use objc2_foundation::{NSActivityOptions, ns_string};
+            let mut options = NSActivityOptions::UserInitiated | NSActivityOptions::LatencyCritical;
+            if keep_display {
+                options |= NSActivityOptions::IdleDisplaySleepDisabled;
+            }
+            platform::process::Activity::begin(options, ns_string!("Grabación o transmisión en curso"))
+        };
+        #[cfg(not(target_os = "macos"))]
+        let activity = platform::process::Activity::begin();
         Self { _activity: activity, keeps_display: keep_display }
+    }
+}
+
+/// Ejecuta `f` dentro de un `autoreleasepool` en macOS; en Linux es una llamada normal.
+fn system_pool<R>(f: impl FnOnce() -> R) -> R {
+    #[cfg(target_os = "macos")]
+    {
+        objc2::rc::autoreleasepool(|_| f())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        f()
     }
 }
 
@@ -1755,7 +1772,7 @@ fn compositor_loop(weak: Weak<Inner>, adapt_tx: crossbeam_channel::Sender<()>) {
         if !inner.running.load(Ordering::Relaxed) {
             return;
         }
-        if let Some(metal) = objc2::rc::autoreleasepool(|_| MetalResources::prepare()) {
+        if let Some(metal) = system_pool(MetalResources::prepare) {
             break metal;
         }
         *inner.renderer.lock() = Renderer::Failed;
@@ -1809,7 +1826,7 @@ fn compositor_loop(weak: Weak<Inner>, adapt_tx: crossbeam_channel::Sender<()>) {
             || live_activity.as_ref().is_some_and(|a: &LiveActivity| a.keeps_display != keep_display)
         {
             // La nueva antes de soltar la anterior: el sistema no ve un hueco.
-            let next = objc2::rc::autoreleasepool(|_| any_live.then(|| LiveActivity::start(keep_display)));
+            let next = system_pool(|| any_live.then(|| LiveActivity::start(keep_display)));
             live_activity = next;
         }
         let now_ns = super::sys::now_ns();
@@ -1931,7 +1948,7 @@ fn compositor_loop(weak: Weak<Inner>, adapt_tx: crossbeam_channel::Sender<()>) {
 
         // Sin este pool, los objetos autoliberados de CoreImage (y con ellos los
         // frames que referencian) se acumularían para siempre en este hilo.
-        objc2::rc::autoreleasepool(|_| {
+        system_pool(|| {
             let wall_ms = crate::config::now_ms();
             enum Submitted {
                 None,
@@ -2188,6 +2205,7 @@ fn compositor_loop(weak: Weak<Inner>, adapt_tx: crossbeam_channel::Sender<()>) {
 
 #[cfg(test)]
 #[test]
+#[cfg_attr(target_os = "linux", ignore = "Linux sirve H.264 (libx264) en vez de HEVC")]
 fn recording_quality_uses_dedicated_high_bitrate_encoder_and_releases_cleanly() {
     use crate::config::{RecordCodec, RecordQuality};
     let files = tempfile::tempdir().unwrap();
@@ -2284,7 +2302,7 @@ fn repeated_publications_release_native_sessions() {
 #[test]
 fn only_visible_inputs_and_completed_masks_invalidate_each_canvas() {
     use super::sys::{BufferPool, ColorMatrix};
-    use objc2_core_video::kCVPixelFormatType_32BGRA;
+    use platform::cv::kCVPixelFormatType_32BGRA;
 
     let size = (1280, 720);
     let mut scene = Scene::new("Captura compartida");
@@ -2319,7 +2337,7 @@ fn only_visible_inputs_and_completed_masks_invalidate_each_canvas() {
 #[test]
 fn covered_capture_only_invalidates_on_resize_and_resumes_on_reveal() {
     use super::sys::{BufferPool, ColorMatrix};
-    use objc2_core_video::kCVPixelFormatType_32BGRA;
+    use platform::cv::kCVPixelFormatType_32BGRA;
 
     let size = (128, 72);
     let mut scene = Scene::new("Cartela sobre vídeo");
@@ -2517,6 +2535,7 @@ impl CpuSampler {
 
 #[cfg(test)]
 #[test]
+#[cfg_attr(target_os = "linux", ignore = "abre capturas reales (portal)")]
 fn live_keeps_captures_of_other_scenes_open() {
     let mut cfg = Config::default();
     cfg.audio.mic_enabled = false;

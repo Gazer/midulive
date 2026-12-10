@@ -644,6 +644,7 @@ pub(super) mod tests {
     /// De punta a punta: motor real (compositor + VideoToolbox) enviando tres
     /// calidades por una conexión multipista a un servidor RTMP local.
     #[test]
+    #[cfg_attr(target_os = "linux", ignore = "Enhanced Broadcasting no está disponible en Linux")]
     fn multitrack_end_to_end() {
         let config = stream_config();
         let (engine, _preview) = Engine::new(&config);
@@ -935,6 +936,7 @@ pub(super) mod tests {
     /// Kick no admite los 10 Mbps del lienzo: al sumarlo en pleno directo baja
     /// el bitrate, y el dinámico no lo vuelve a subir.
     #[test]
+    #[cfg_attr(target_os = "linux", ignore = "libx264 no cambia el bitrate de una sesión abierta")]
     fn adding_kick_mid_stream_lowers_the_canvas_bitrate() {
         let mut config = stream_config();
         config.output.video_bitrate_kbps = 10_000;

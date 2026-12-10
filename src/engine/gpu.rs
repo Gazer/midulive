@@ -15,6 +15,8 @@ pub enum Renderer {
     Pending,
     /// Compone en la GPU con este dispositivo.
     Metal { name: String, registry_id: u64 },
+    /// Compone en CPU (sólo lo usa el backend de Linux).
+    Cpu { name: String },
     /// No se pudo crear el dispositivo Metal o compilar los shaders.
     Failed,
 }

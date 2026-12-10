@@ -1,11 +1,12 @@
 # Development
 
-Requires macOS 14 or later and stable Rust.
+On macOS: requires macOS 14 or later and stable Rust. On Linux, the MVP needs
+FFmpeg, PipeWire/ALSA, a desktop portal and Vulkan; see [Linux](LINUX.md).
 
 ```sh
 cargo run --release          # run
 cargo test                   # tests, including UI tests in a headless window (run them in debug)
-./scripts/bundle.sh          # build dist/Midulive.app, sign it and install it in /Applications
+./scripts/bundle.sh          # macOS: build dist/Midulive.app, sign it and install it in /Applications
 ./scripts/make-icon.py       # regenerate the pixel-art icon (resources/AppIcon.icns)
 ./scripts/licenses.sh        # regenerate THIRD_PARTY_LICENSES.md after changing dependencies
 ./scripts/release.sh 0.2.0   # publish a release (see below)

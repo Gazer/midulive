@@ -730,8 +730,12 @@ impl SettingsView {
                     .text_xs()
                     .text_color(theme.muted_foreground)
                     .child(tr(
-                        "Las claves se guardan sólo en este Mac (archivo con permisos 600).",
-                        "Keys are stored only on this Mac (file with 600 permissions).",
+                        if cfg!(target_os = "macos") {
+                            "Las claves se guardan sólo en este Mac (archivo con permisos 600)."
+                        } else {
+                            "Las claves se guardan sólo en este equipo (archivo con permisos 600)."
+                        },
+                        "Keys are stored only on this machine (file with 600 permissions).",
                     )),
             )
     }
@@ -1012,8 +1016,16 @@ impl SettingsView {
             .child(field(
                 tr("Audio del sistema", "System audio"),
                 Some(tr(
-                    "Captura lo que suena en el Mac (requiere el permiso de grabación de pantalla). El audio de Midulive se excluye.",
-                    "Captures what plays on the Mac (needs the screen recording permission). Midulive's own audio is left out.",
+                    if cfg!(target_os = "macos") {
+                        "Captura lo que suena en el Mac (requiere el permiso de grabación de pantalla). El audio de Midulive se excluye."
+                    } else {
+                        "Captura lo que suena en el sistema con PipeWire/PulseAudio. Si monitorizas el audio, también puede aparecer el de Midulive."
+                    },
+                    if cfg!(target_os = "macos") {
+                        "Captures what plays on the Mac (needs the screen recording permission). Midulive's own audio is left out."
+                    } else {
+                        "Captures what plays on the system with PipeWire/PulseAudio. If you monitor your audio, Midulive's own sound may also be captured."
+                    },
                 )),
                 Switch::new("system-enabled").checked(audio.system_enabled).on_change(on(main, |m, on: &bool, _, cx| {
                     m.config.audio.system_enabled = *on;
@@ -1054,7 +1066,10 @@ impl SettingsView {
                 .detach();
             },
         ));
-        let reveal = Button::new("reveal-dir").ghost().small().icon(IconName::FolderOpen).tooltip(tr("Abrir en Finder", "Open in Finder")).on_click(
+        let reveal = Button::new("reveal-dir").ghost().small().icon(IconName::FolderOpen).tooltip(tr(
+            if cfg!(target_os = "macos") { "Abrir en Finder" } else { "Abrir carpeta" },
+            "Open folder",
+        )).on_click(
             on(&main, |m, _: &ClickEvent, _, cx| cx.open_with_system(std::path::Path::new(&m.config.output.record_dir))),
         );
         let app: &App = cx;
@@ -1197,18 +1212,20 @@ impl SettingsView {
                             .child(div().w(px(210.)).flex_none().text_sm().child(tr("Idioma", "Language")))
                             .child(choice("language", main, languages, language, false, |m, l, cx| m.set_language(l, cx))),
                     )
-                    .child(field(
-                        tr("Ocultar las notificaciones", "Hide notifications"),
-                        Some(tr(
-                            "Los avisos de macOS no salen en el directo ni en las grabaciones al capturar la pantalla. Tú los sigues viendo.",
-                            "macOS notifications stay out of your stream and recordings when you capture the screen. You still see them.",
-                        )),
-                        Switch::new("hide-notifications").checked(hide_notifications).on_change(on(
-                            main,
-                            |m, on: &bool, _, cx| m.set_hide_notifications(*on, cx),
-                        )),
-                        cx,
-                    )),
+                    .when(cfg!(target_os = "macos"), |el| {
+                        el.child(field(
+                            tr("Ocultar las notificaciones", "Hide notifications"),
+                            Some(tr(
+                                "Los avisos de macOS no salen en el directo ni en las grabaciones al capturar la pantalla. Tú los sigues viendo.",
+                                "macOS notifications stay out of your stream and recordings when you capture the screen. You still see them.",
+                            )),
+                            Switch::new("hide-notifications").checked(hide_notifications).on_change(on(
+                                main,
+                                |m, on: &bool, _, cx| m.set_hide_notifications(*on, cx),
+                            )),
+                            cx,
+                        ))
+                    }),
             )
             .child(div().pb_1().text_sm().font_semibold().child(tr("Botones del ratón", "Mouse buttons")))
             .child(

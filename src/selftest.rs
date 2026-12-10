@@ -365,12 +365,60 @@ fn save_png(frame: Option<crate::engine::sys::PixelBuffer>, path: &str) {
         eprintln!("sin frame para {path}");
         return;
     };
-    objc2::rc::autoreleasepool(|_| {
-        match platform::ci::write_png(&frame, path) {
+    #[cfg(target_os = "macos")]
+    {
+        objc2::rc::autoreleasepool(|_| match platform::ci::write_png(&frame, path) {
+            Ok(()) => println!("PNG {path}"),
+            Err(e) => eprintln!("no se pudo guardar {path}: {e}"),
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        match save_png_linux(&frame, path) {
             Ok(()) => println!("PNG {path}"),
             Err(e) => eprintln!("no se pudo guardar {path}: {e}"),
         }
-    });
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn save_png_linux(frame: &crate::engine::sys::PixelBuffer, path: &str) -> Result<(), String> {
+    let (w, h) = (frame.width(), frame.height());
+    let Some(lock) = frame.lock_read() else { return Err("buffer bloqueado".into()) };
+    let mut rgba = vec![0u8; w * h * 4];
+    if frame.is_planar() {
+        let (Some(y), Some(uv)) = (lock.plane(0), lock.plane(1)) else { return Err("planos".into()) };
+        for row in 0..h {
+            for col in 0..w {
+                let luma = y.row(row, w)[col] as f32;
+                let cx = (col / 2).min(uv.width - 1);
+                let cy = (row / 2).min(uv.height - 1);
+                let uv_row = uv.row(cy, uv.width * 2);
+                let u = uv_row[cx * 2] as f32 - 128.0;
+                let v = uv_row[cx * 2 + 1] as f32 - 128.0;
+                let c = (luma - 16.0) * 255.0 / 219.0;
+                let at = (row * w + col) * 4;
+                rgba[at] = (c + 1.5748 * v).clamp(0.0, 255.0) as u8;
+                rgba[at + 1] = (c - 0.1873 * u - 0.4681 * v).clamp(0.0, 255.0) as u8;
+                rgba[at + 2] = (c + 1.8556 * u).clamp(0.0, 255.0) as u8;
+                rgba[at + 3] = 255;
+            }
+        }
+    } else {
+        let Some(plane) = lock.plane(0) else { return Err("plano".into()) };
+        for row in 0..h {
+            let line = plane.row(row, w * 4);
+            for col in 0..w {
+                let px = &line[col * 4..col * 4 + 4];
+                let at = (row * w + col) * 4;
+                rgba[at] = px[2];
+                rgba[at + 1] = px[1];
+                rgba[at + 2] = px[0];
+                rgba[at + 3] = 255;
+            }
+        }
+    }
+    image::save_buffer(path, &rgba, w as u32, h as u32, image::ColorType::Rgba8).map_err(|e| e.to_string())
 }
 
 fn value_of_arg(args: &[String], flag: &str) -> Option<String> {

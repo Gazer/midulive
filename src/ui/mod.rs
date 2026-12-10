@@ -263,6 +263,10 @@ fn apply_theme(cx: &mut App) {
         t.radius = px(6.);
         t.radius_lg = px(10.);
         t.font_size = px(13.);
+        #[cfg(not(target_os = "macos"))]
+        {
+            t.font_family = "Noto Sans".into();
+        }
     });
 }
 

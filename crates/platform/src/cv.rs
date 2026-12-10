@@ -32,6 +32,11 @@ use objc2_core_video::{
 };
 use std::ptr::NonNull;
 
+pub use objc2_core_video::{
+    kCVPixelFormatType_32BGRA, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
+    kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, kCVPixelFormatType_OneComponent8,
+};
+
 /// CVPixelBuffer con conteo de referencias, compartible entre hilos.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PixelBuffer(pub CFRetained<CVPixelBuffer>);

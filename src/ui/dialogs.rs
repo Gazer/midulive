@@ -171,10 +171,19 @@ pub fn add_source(m: &mut MainView, kind: NewSource, window: &mut Window, cx: &m
     }
 }
 
-/// Contenedores que AVFoundation sabe abrir.
+/// Contenedores que se pueden abrir. En Linux libavformat prueba cualquier
+/// archivo; en macOS AVFoundation se limita a los suyos.
 fn is_supported_video(path: &std::path::Path) -> bool {
-    let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
-    matches!(ext.as_str(), "mp4" | "m4v" | "mov" | "qt" | "3gp" | "3g2")
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = path;
+        true
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+        matches!(ext.as_str(), "mp4" | "m4v" | "mov" | "qt" | "3gp" | "3g2")
+    }
 }
 
 /// Una pantalla tal y como se ofrece para elegirla.

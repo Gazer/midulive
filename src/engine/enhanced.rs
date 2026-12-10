@@ -76,6 +76,19 @@ pub struct CanvasInfo {
 
 /// Pide la configuración a Twitch (bloquea: llamar fuera del hilo de la UI).
 pub fn request(key: &str, canvases: &[CanvasInfo]) -> Result<Plan> {
+    #[cfg(target_os = "linux")]
+    {
+        let _ = (key, canvases);
+        bail!("{}", tr("Twitch Enhanced Broadcasting aún no está disponible en Linux", "Twitch Enhanced Broadcasting is not available on Linux yet"));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        request_impl(key, canvases)
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn request_impl(key: &str, canvases: &[CanvasInfo]) -> Result<Plan> {
     let body = post_body(key, canvases);
     let response = http::request("POST", CONFIG_URL, &[], Body::Json(&body))
         .context(tr("No se pudo pedir la configuración a Twitch", "Could not request the configuration from Twitch"))?;
@@ -93,17 +106,26 @@ fn post_body(key: &str, canvases: &[CanvasInfo]) -> serde_json::Value {
     let cpu = sysctl_string("machdep.cpu.brand_string").unwrap_or_else(|| "Apple Silicon".into());
     let total = sysctl_u64("hw.memsize").unwrap_or(0);
     let free = sysctl_u64("vm.page_free_count").unwrap_or(0).saturating_mul(sysctl_u64("hw.pagesize").unwrap_or(16384));
-    let (os_version_string, release) = objc2::rc::autoreleasepool(|_| {
-        let info = objc2_foundation::NSProcessInfo::processInfo();
-        let version = info.operatingSystemVersion();
-        let release = match version.majorVersion {
-            14 => "Sonoma",
-            15 => "Sequoia",
-            26 => "Tahoe",
-            _ => "unknown",
-        };
-        (info.operatingSystemVersionString().to_string(), release)
-    });
+    let (os_version_string, release) = {
+        #[cfg(target_os = "macos")]
+        {
+            objc2::rc::autoreleasepool(|_| {
+                let info = objc2_foundation::NSProcessInfo::processInfo();
+                let version = info.operatingSystemVersion();
+                let release = match version.majorVersion {
+                    14 => "Sonoma",
+                    15 => "Sequoia",
+                    26 => "Tahoe",
+                    _ => "unknown",
+                };
+                (info.operatingSystemVersionString().to_string(), release)
+            })
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            (format!("Linux {}", platform::process::sysctl_string("kern.osrelease").unwrap_or_default()), "unknown")
+        }
+    };
     json!({
         "service": "IVS",
         "schema_version": "2025-01-25",

@@ -5,7 +5,7 @@
 <h1 align="center">Midulive</h1>
 
 <p align="center">
-  <b>Go live everywhere at once. Native on macOS, light on your Mac.</b><br>
+  <b>Go live everywhere at once. Native on macOS and Linux.</b><br>
   A native alternative to OBS, written in Rust.
 </p>
 
@@ -13,6 +13,8 @@
   <a href="https://github.com/midudev/midulive/releases/latest"><b>Download for macOS</b></a>
   &nbsp;·&nbsp;
   <a href="docs/GUIDE.md">Guide</a>
+  &nbsp;·&nbsp;
+  <a href="docs/LINUX.md">Linux</a>
   &nbsp;·&nbsp;
   <a href="docs/DEVELOPMENT.md">Build from source</a>
 </p>
@@ -54,6 +56,25 @@ Video never touches the CPU: capture, compositing (Metal), preview and hardware 
 3. Open it, add your stream keys in **Settings → Stream** (`⌘,`) and hold **Start Streaming**.
 
 Requires macOS 14 or later on Apple Silicon.
+
+## Install on Linux
+
+Build from source (Rust stable, FFmpeg and PipeWire development packages):
+
+```sh
+sudo pacman -S ffmpeg pipewire libpipewire pipewire-alsa pipewire-pulse \
+  vulkan-icd-loader vulkan-radeon libxkbcommon wayland \
+  xdg-desktop-portal xdg-desktop-portal-hyprland
+cargo run --release
+# o instala el binario y la entrada de menú:
+./scripts/install-linux.sh
+```
+
+Screen and window capture use the XDG Desktop Portal (the desktop asks which
+source to share) on Wayland, or X11 directly. See [Linux](docs/LINUX.md) for
+requirements, limitations and troubleshooting. The Linux port is an MVP:
+browser sources, background removal, extra mouse buttons, HEVC and Enhanced
+Broadcasting still fall back or are disabled.
 
 ## Build from source
 
